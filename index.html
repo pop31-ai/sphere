@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Заряженные шары — обучение электростатике</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", system-ui, sans-serif;
+    background: #0d1117;
+    color: #e6edf3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  header { text-align: center; margin-bottom: 12px; }
+  h1 { font-size: 22px; letter-spacing: 1px; }
+  h1 span.pro { color: #f66; } h1 span.min { color: #6cf; }
+  .facts {
+    display: flex;
+    gap: 20px;
+    flex-wrap: wrap;
+    justify-content: center;
+    font-size: 13px;
+    color: #9ca3af;
+    margin-top: 6px;
+  }
+  #canvas-wrap {
+    position: relative;
+    border: 1px solid #2a3441;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #0a0f16;
+    box-shadow: 0 8px 30px rgba(0,0,0,.5);
+  }
+  canvas { display: block; cursor: crosshair; }
+  #hud {
+    position: absolute; top: 10px; left: 10px; right: 10px;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    pointer-events: none; font-size: 14px;
+  }
+  .lvl-badge {
+    background: rgba(0,0,0,.55); padding: 6px 12px; border-radius: 8px;
+    border: 1px solid #2a3441;
+  }
+  .win-banner {
+    position: absolute; inset: 0; display: none;
+    align-items: center; justify-content: center; text-align: center;
+    background: rgba(10,15,22,.7); flex-direction: column; gap: 14px;
+  }
+  .win-banner.show { display: flex; }
+  .win-banner h2 { font-size: 30px; }
+  .btn {
+    pointer-events: auto; cursor: pointer;
+    padding: 10px 22px; border: none; border-radius: 8px;
+    background: #238636; color: #fff; font-size: 16px; font-weight: 600;
+  }
+  .btn:hover { filter: brightness(1.1); }
+  #tip {
+    position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+    background: rgba(33,40,51,.9); border: 1px solid #3b4a5c;
+    padding: 8px 14px; border-radius: 8px; font-size: 13px;
+    max-width: 90%; text-align: center; white-space: pre-line;
+  }
+  .footer { margin-top: 12px; font-size: 12px; color: #6b7280; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⚡ <span class="pro">Заряженные</span> <span class="min">шары</span> ⚡</h1>
+  <div class="facts">
+    <span>+ и − притягиваются</span>
+    <span>Одинаковые отталкиваются</span>
+    <span>Закон Кулона: F = k·q₁q₂ / r²</span>
+  </div>
+</header>
+
+<div id="canvas-wrap">
+  <canvas id="c" width="900" height="600"></canvas>
+  <div id="hud">
+    <div class="lvl-badge" id="lvl-label">Уровень 1</div>
+    <div class="lvl-badge" id="goal-label">Цель: не вычислено</div>
+  </div>
+  <div id="tip"></div>
+  <div class="win-banner" id="win">
+    <h2 id="win-title">🎉 Уровень пройден!</h2>
+    <p id="win-info"></p>
+    <button class="btn" id="next-btn">Дальше →</button>
+  </div>
+</div>
+
+<div class="footer">Кликай по шарикам, чтобы менять их заряд (+ / −). Собери пары зарядов вместе.</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+const TIP = document.getElementById('tip');
+
+// ---------------------------------------------------------------------------
+// Уровни (задание): количество шариков, физ-подсказка
+// ---------------------------------------------------------------------------
+const LEVELS = [
+  {
+    count: 2, tip: "Разноимённые заряды притягиваются.\nСделай шары противоположными — они сойдутся сами.",
+    winText: "Пары притянулись! Это закон Кулона в действии."
+  },
+  {
+    count: 4, tip: "Одноимённые заряды отталкиваются.\nСоедини шарики попарно: + с −.",
+    winText: "Все пары собраны! Постарайся успеть быстрее."
+  },
+  {
+    count: 6, tip: "Сила притяжения растёт при сближении.\nОсторожно: шары могут передвигаться сами.",
+    winText: "Отлично! Силовые поля работают."
+  },
+  {
+    count: 8, tip: "Проверь Краткость: управляй большим количеством зарядов.\nНикогда не оставляй одинаковые знаки рядом!",
+    winText: "Мастер электростатики!"
+  },
+  {
+    count: 10, tip: "Финальный экзамен. Все заряды против хаоса.\nКаждый клик — маленький закон физики.",
+    winText: "Ты прошёл всю игру! Ты знаешь электростатику. 🏆"
+  }
+];
+
+// ---------------------------------------------------------------------------
+// Состояние
+// ---------------------------------------------------------------------------
+let level = 0;
+let balls = [];
+let winner = false;
+
+class Ball {
+  constructor(x, y, charge) {
+    this.x = x; this.y = y;
+    this.vx = 0; this.vy = 0;
+    this.charge = charge; // +1 или -1
+    this.r = 16;
+    this.paired = false;
+  }
+  get sign() { return this.charge > 0 ? 1 : -1; }
+}
+
+function randomCharge() {
+  const n = Math.floor(Math.random() * 2 + 1);
+  return n === 1 ? 1 : -1;
+}
+
+function spawnBalls() {
+  balls = [];
+  const cfg = LEVELS[level];
+  const cols = Math.ceil(Math.sqrt(cfg.count));
+  const sp = 80, offx = (W - (cols - 1) * sp) / 2, offy = 120;
+  for (let i = 0; i < cfg.count; i++) {
+    const cx = offx + (i % cols) * sp + (Math.random() * 30 - 15);
+    const cy = offy + Math.floor(i / cols) * sp + (Math.random() * 30 - 15);
+    balls.push(new Ball(cx, cy, randomCharge()));
+  }
+  applyTexts();
+}
+
+const OPENINGS = [
+  "Одинокий шарик спокойно плывёт. Но физика уже ждёт...",
+  "Два заряда. Как ты их соединишь?",
+  "Электрический хаос: четыре заряда в поле.",
+  "Поле растёт. Организуй порядок!",
+  "Большой заряд — большая ответственность."
+];
+
+function applyTexts() {
+  const open = OPENINGS[level] || "";
+  TIP.textContent = (level === 0 ? open + "\n" : "") + LEVELS[level].tip;
+  document.getElementById('lvl-label').textContent = "Уровень " + (level + 1);
+}
+
+// ---------------------------------------------------------------------------
+// Победитель
+// ---------------------------------------------------------------------------
+function checkWin() {
+  let pairs = 0;
+  for (let i = 0; i < balls.length; i++) {
+    for (let j = i + 1; j < balls.length; j++) {
+      const a = balls[i], b = balls[j];
+      const dx = a.x - b.x, dy = a.y - b.y;
+      const dist = Math.hypot(dx, dy);
+      if (a.sign !== b.sign && dist < a.r + b.r + 2) {
+        pairs++;
+      }
+    }
+  }
+  const goal = Math.floor(balls.length / 2);
+  document.getElementById('goal-label').textContent =
+    "Пары: " + pairs + " / " + goal;
+  return pairs >= goal;
+}
+
+// ---------------------------------------------------------------------------
+// Физика (Кулон + лёгкое трение)
+// ---------------------------------------------------------------------------
+const K = 2200;      // коэффициент Кулона
+const DAMP = 0.985;  // трение
+
+function physics() {
+  // силы между всеми парами
+  for (let i = 0; i < balls.length; i++) {
+    for (let j = i + 1; j < balls.length; j++) {
+      const a = balls[i], b = balls[j];
+      let dx = b.x - a.x, dy = b.y - a.y;
+      let dist = Math.hypot(dx, dy);
+      if (dist < 1) dist = 1;
+      const f = -K * (a.sign * b.sign) / (dist * dist);
+      const fx = (dx / dist) * f, fy = (dy / dist) * f;
+      // второй закон Ньютона
+      a.vx += fx; a.vy += fy;
+      b.vx -= fx; b.vy -= fy;
+    }
+  }
+  // интеграция + столкновения со стенами
+  for (const b of balls) {
+    b.vx *= DAMP; b.vy *= DAMP;
+    b.x += b.vx; b.y += b.vy;
+    if (b.x < b.r) { b.x = b.r; b.vx *= -0.6; }
+    if (b.x > W - b.r) { b.x = W - b.r; b.vx *= -0.6; }
+    if (b.y < 40) { b.y = 40; b.vy *= -0.6; }
+    if (b.y > H - 40) { b.y = H - 40; b.vy *= -0.6; }
+  }
+  // мягкое отталкивание между самими шариками (не даём слипаться)
+  for (let i = 0; i < balls.length; i++) {
+    for (let j = i + 1; j < balls.length; j++) {
+      const a = balls[i], b = balls[j];
+      let dx = b.x - a.x, dy = b.y - a.y;
+      let dist = Math.hypot(dx, dy);
+      const min = a.r + b.r;
+      if (dist < min && dist > 0) {
+        const push = (min - dist) / 2;
+        const nx = dx / dist, ny = dy / dist;
+        a.x -= nx * push; a.y -= ny * push;
+        b.x += nx * push; b.y += ny * push;
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Рисование
+// ---------------------------------------------------------------------------
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  // тонкая сетка по феномену поля
+  ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 40) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+  for (let y = 0; y < H; y += 40) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+
+  for (const b of balls) {
+    // свечение по знаку
+    const glow = b.sign > 0 ? 'rgba(255,80,80,' : 'rgba(80,150,255,';
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r + 8, 0, Math.PI * 2);
+    ctx.fillStyle = glow + '0.15)';
+    ctx.fill();
+
+    // тело
+    const grad = ctx.createRadialGradient(
+      b.x - 5, b.y - 5, 2, b.x, b.y, b.r);
+    if (b.sign > 0) {
+      grad.addColorStop(0, '#ff8a8a'); grad.addColorStop(1, '#cc2222');
+    } else {
+      grad.addColorStop(0, '#8ab8ff'); grad.addColorStop(1, '#2255cc');
+    }
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // знак
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 18px sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(b.sign > 0 ? '+' : '−', b.x, b.y + 1);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Главный цикл
+// ---------------------------------------------------------------------------
+function loop() {
+  if (!winner) physics();
+  draw();
+  const won = checkWin();
+  if (won && !winner) {
+    winner = true;
+    document.getElementById('win-title').textContent = "🎉 Уровень пройден!";
+    document.getElementById('win-info').textContent = LEVELS[level].winText;
+    if (level === LEVELS.length - 1) {
+      document.getElementById('next-btn').textContent = "Играть заново";
+    } else {
+      document.getElementById('next-btn').textContent = "Дальше →";
+    }
+    document.getElementById('win').classList.add('show');
+  }
+  requestAnimationFrame(loop);
+}
+
+// ---------------------------------------------------------------------------
+// Управление
+// ---------------------------------------------------------------------------
+canvas.addEventListener('click', (e) => {
+  if (winner) return;
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = W / rect.width, scaleY = H / rect.height;
+  const mx = (e.clientX - rect.left) * scaleX;
+  const my = (e.clientY - rect.top) * scaleY;
+  for (const b of balls) {
+    if (Math.hypot(mx - b.x, my - b.y) <= b.r + 4) {
+      b.charge *= -1; // переключить заряд
+      return;
+    }
+  }
+});
+
+document.getElementById('next-btn').addEventListener('click', () => {
+  document.getElementById('win').classList.remove('show');
+  if (level === LEVELS.length - 1) {
+    level = 0;
+  } else {
+    level++;
+  }
+  winner = false;
+  spawnBalls();
+});
+
+spawnBalls();
+loop();
+</script>
+</body>
+</html>
